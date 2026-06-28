@@ -1,0 +1,96 @@
+// Lead Distribution Platform — data model
+// One Form, one Distribution, many Brokers, many Leads.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id           Int      @id @default(autoincrement())
+  email        String   @unique
+  passwordHash String
+  createdAt    DateTime @default(now())
+}
+
+model Broker {
+  id          Int      @id @default(autoincrement())
+  name        String
+  active      Boolean  @default(true)
+  dailyCap    Int      @default(0) // 0 = no cap (documented assumption)
+  timezone    String // IANA, e.g. "Asia/Manila"
+  openingTime String // "HH:mm", e.g. "09:00"
+  closingTime String // "HH:mm", e.g. "18:00"
+  workingDays String // CSV of luxon weekdays "1,2,3,4,5" (1=Mon..7=Sun)
+  createdAt   DateTime @default(now())
+
+  distributionLinks DistributionBroker[]
+  leads             Lead[]
+}
+
+model Form {
+  id        Int      @id @default(autoincrement())
+  name      String
+  slug      String   @unique // public URL: /<slug>
+  onlyOne   Int      @unique @default(1) // DB-level singleton guard
+  createdAt DateTime @default(now())
+
+  distribution Distribution?
+  leads        Lead[]
+}
+
+model Distribution {
+  id        Int      @id @default(autoincrement())
+  formId    Int      @unique // auto-linked to the single form
+  onlyOne   Int      @unique @default(1) // DB-level singleton guard
+  createdAt DateTime @default(now())
+
+  form    Form                 @relation(fields: [formId], references: [id])
+  brokers DistributionBroker[]
+  leads   Lead[]
+}
+
+model DistributionBroker {
+  id             Int     @id @default(autoincrement())
+  distributionId Int
+  brokerId       Int
+  percentage     Float   @default(0)
+  active         Boolean @default(true) // active *inside* the distribution
+
+  distribution Distribution @relation(fields: [distributionId], references: [id], onDelete: Cascade)
+  broker       Broker       @relation(fields: [brokerId], references: [id], onDelete: Cascade)
+
+  @@unique([distributionId, brokerId])
+}
+
+enum LeadStatus {
+  sent
+  unsent
+  duplicate
+  failed
+}
+
+model Lead {
+  id             Int        @id @default(autoincrement())
+  name           String
+  email          String // normalized (trim + lowercase)
+  phone          String
+  ipAddress      String
+  formId         Int
+  distributionId Int?
+  brokerId       Int?
+  status         LeadStatus @default(unsent)
+  createdAt      DateTime   @default(now())
+
+  form         Form          @relation(fields: [formId], references: [id])
+  distribution Distribution? @relation(fields: [distributionId], references: [id])
+  broker       Broker?       @relation(fields: [brokerId], references: [id])
+
+  @@index([email])
+  @@index([brokerId, createdAt])
+  @@index([status])
+}
